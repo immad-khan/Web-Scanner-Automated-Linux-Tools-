@@ -1,0 +1,7 @@
+Port 443 (no_banner):
+Service: unknown
+Banner: No banner returned
+
+Port 80 (no_banner):
+Service: unknown
+Banner: No banner returned

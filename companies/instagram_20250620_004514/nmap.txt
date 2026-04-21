@@ -1,0 +1,9 @@
+Starting Nmap 7.95 ( https://nmap.org ) at 2025-06-20 00:44 Pakistan Standard Time
+Nmap scan report for instagram-p42-shv-02-mct1.fbcdn.net (57.144.148.34)
+Host is up (0.097s latency).
+Not shown: 98 filtered tcp ports (no-response)
+PORT    STATE SERVICE
+80/tcp  open  http
+443/tcp open  https
+
+Nmap done: 1 IP address (1 host up) scanned in 9.07 seconds

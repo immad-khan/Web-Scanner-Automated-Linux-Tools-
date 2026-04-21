@@ -1,0 +1,1 @@
+{'valid': True, 'expires_on': '2025-08-24', 'days_remaining': 65, 'status': 'OK'}

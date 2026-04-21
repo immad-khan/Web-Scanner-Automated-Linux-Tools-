@@ -1,0 +1,38 @@
+{
+  "domain_name": "THENEWBOSTON.COM",
+  "registrar": "DropCatch.com 796 LLC",
+  "registrar_url": [
+    "http://www.NameBright.com",
+    "https://www.NameBright.com"
+  ],
+  "reseller": null,
+  "whois_server": "whois.namebright.com",
+  "referral_url": null,
+  "updated_date": [
+    "2025-03-10 08:01:22",
+    "2025-04-01 16:07:22.010000"
+  ],
+  "creation_date": "2025-03-05 19:25:22",
+  "expiration_date": "2026-03-05 19:25:22",
+  "name_servers": [
+    "NS1.NAMEBRIGHTDNS.COM",
+    "NS2.NAMEBRIGHTDNS.COM"
+  ],
+  "status": [
+    "ok https://icann.org/epp#ok",
+    "clientTransferProhibited https://www.icann.org/epp#clientTransferProhibited"
+  ],
+  "emails": [
+    "support@namebright.com",
+    "abuse@NameBright.com",
+    "TheNewBoston.com@NameBrightPrivacy.com"
+  ],
+  "dnssec": "unsigned",
+  "name": "Redacted for Privacy",
+  "org": "NameBrightPrivacy.com",
+  "address": "2635 Walnut Street",
+  "city": "Denver",
+  "state": "CO",
+  "registrant_postal_code": "80205",
+  "country": "US"
+}

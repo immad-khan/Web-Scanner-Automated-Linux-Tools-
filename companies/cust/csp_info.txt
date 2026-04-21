@@ -1,0 +1,1 @@
+{'csp_present': False, 'status': "Error checking CSP: No connection adapters were found for 'hhttps://tasjeel.cust.edu.pk/web/login'"}

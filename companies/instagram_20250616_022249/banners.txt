@@ -1,0 +1,6 @@
+Port 80:
+No banner returned
+
+
+Port 443:
+No banner returned

@@ -1,0 +1,36 @@
+2025-06-16 02:22:26,379 - INFO - Starting security scan for instagram: https://www.instagram.com/
+2025-06-16 02:22:26,771 - INFO - Domain: instagram.com, IP: 57.144.148.34
+2025-06-16 02:22:26,777 - INFO - Loaded 51 vulnerability signatures
+2025-06-16 02:22:27,558 - INFO - Successfully fetched https://www.instagram.com/ (attempt 1)
+2025-06-16 02:22:46,892 - INFO - Open ports detected: [80, 443]
+2025-06-16 02:22:49,461 - INFO - Login page detected, running brute-force test
+2025-06-16 02:22:49,475 - INFO - Scan completed in 23.09 seconds
+2025-06-16 02:22:49,701 - INFO - Report created successfully: companies/instagram_20250616_022249
+2025-06-19 22:58:58,905 - INFO - Starting enhanced security scan for instagram: https://www.instagram.com/
+2025-06-19 22:58:59,291 - INFO - Domain: instagram.com, IP: 57.144.148.34
+2025-06-19 22:59:00,856 - INFO - Loaded 2 vulnerability signatures
+2025-06-19 22:59:22,717 - INFO - Open ports detected: [80, 443]
+2025-06-19 22:59:25,285 - INFO - Login page detected, running brute-force test
+2025-06-19 22:59:25,309 - INFO - Scan completed in 26.4 seconds
+2025-06-19 22:59:25,639 - INFO - Enhanced reports created successfully: companies/instagram_20250619_225925
+2025-06-20 00:44:34,095 - INFO - Starting enhanced security scan for instagram: https://www.instagram.com/
+2025-06-20 00:44:34,420 - INFO - Domain: instagram.com, IP: 57.144.148.34
+2025-06-20 00:44:36,096 - INFO - Loaded 2 vulnerability signatures
+2025-06-20 00:45:09,666 - INFO - Open ports detected: [80, 443]
+2025-06-20 00:45:14,067 - INFO - Login page detected, running brute-force test
+2025-06-20 00:45:14,081 - INFO - Scan completed in 39.98 seconds
+2025-06-20 00:45:14,337 - INFO - Enhanced reports created successfully: companies/instagram_20250620_004514
+2025-06-20 00:45:56,749 - INFO - Starting enhanced security scan for web drone: https://www.w3shopping.com/collections/drone-cameras-price-in-pakistan?srsltid=AfmBOooJrs-5wHJ404McTbMtNw6lvejiVgsRCmKlSJEBQnopN0UWVfWz
+2025-06-20 00:45:57,206 - INFO - Domain: w3shopping.com, IP: 23.227.38.32
+2025-06-20 00:46:00,432 - INFO - Loaded 2 vulnerability signatures
+2025-06-20 00:46:47,129 - INFO - Open ports detected: [80, 443]
+2025-06-20 00:46:49,408 - INFO - Login page detected, running brute-force test
+2025-06-20 00:46:49,423 - INFO - Scan completed in 52.67 seconds
+2025-06-20 00:46:49,640 - INFO - Enhanced reports created successfully: companies/web drone_20250620_004649
+2025-06-20 01:50:16,463 - INFO - Starting enhanced security scan for web drone: https://www.w3shopping.com/collections/drone-cameras-price-in-pakistan?srsltid=AfmBOooJrs-5wHJ404McTbMtNw6lvejiVgsRCmKlSJEBQnopN0UWVfWz
+2025-06-20 01:50:17,148 - INFO - Domain: w3shopping.com, IP: 23.227.38.32
+2025-06-20 01:50:19,026 - INFO - Loaded 2 vulnerability signatures
+2025-06-20 01:50:46,367 - INFO - Open ports detected: [80, 443]
+2025-06-20 01:50:48,819 - INFO - Login page detected, running brute-force test
+2025-06-20 01:50:48,838 - INFO - Scan completed in 32.38 seconds
+2025-06-20 01:50:49,034 - INFO - Enhanced reports created successfully: companies/web drone_20250620_015048

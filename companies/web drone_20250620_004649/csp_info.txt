@@ -1,0 +1,1 @@
+{'csp_present': True, 'policy': "block-all-mixed-content; frame-ancestors 'none'; upgrade-insecure-requests;", 'issues': ["⚠️ Missing 'script-src' or 'default-src' – no script restrictions."], 'status': 'CSP header is present and analyzed.'}

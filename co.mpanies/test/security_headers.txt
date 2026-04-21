@@ -1,0 +1,2 @@
+❌ Missing Security Headers:
+- Referrer-Policy: Controls referer information sent

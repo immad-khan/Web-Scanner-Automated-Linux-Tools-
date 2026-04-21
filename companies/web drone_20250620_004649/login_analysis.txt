@@ -1,0 +1,23 @@
+Login Detection: Yes
+Forms Found: 2
+
+Form 1:
+  Action: /contact
+  Method: POST
+  Inputs: 5
+
+Form 2:
+  Action: /account/login
+  Method: POST
+  Inputs: 5
+
+Indicators:
+  - Login form found with action: /contact
+  - Login form found with action: /account/login
+  - Login text found: !function(){'use strict';const t='contact',e='acco...
+  - Login text found: Sign In...
+  - Login text found: Customer Login:...
+  - Login link found: /account/login
+  - Login link found: /account/register
+  - Login link found: /account/login#recover
+  - Login link found: /account/register

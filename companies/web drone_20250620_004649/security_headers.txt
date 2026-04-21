@@ -1,0 +1,12 @@
+🔍 Security Header Analysis:
+
+✅ Present Headers:
+  - Content-Security-Policy: block-all-mixed-content; frame-ancestors 'none'; upgrade-insecure-requests;
+  - Strict-Transport-Security: max-age=7889238
+  - X-Content-Type-Options: nosniff
+  - X-Frame-Options: DENY
+  - X-XSS-Protection: 1; mode=block
+
+❌ Missing Security Headers:
+  - Referrer-Policy: Controls how much referrer information is included with requests.
+  - Permissions-Policy: Restricts use of browser features like mic, camera, etc.

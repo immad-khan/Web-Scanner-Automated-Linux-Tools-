@@ -1,0 +1,9 @@
+Port 80:
+No banner returned
+
+
+Port 443:
+No banner returned
+
+
+Could not load vulnerability signatures: [Errno 2] No such file or directory: 'vuln_banners.txt'
