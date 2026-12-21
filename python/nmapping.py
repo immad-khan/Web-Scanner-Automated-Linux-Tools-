@@ -162,6 +162,14 @@ def get_nmap_simple(options: str, target: str) -> str:
     else:
         return f"Error: {result['error']}"
 
+def get_nmap(options: str, target: str) -> str:
+    """Backward-compatible interface returning Nmap output as a string.
+
+    Delegates to get_nmap_simple() so callers such as main.py can use the
+    original get_nmap(options, target) signature.
+    """
+    return get_nmap_simple(options, target)
+
 # Example usage and testing
 def test_nmap_scanner():
     """Test the nmap scanner with various inputs."""

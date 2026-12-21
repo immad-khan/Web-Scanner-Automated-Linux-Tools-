@@ -1,0 +1,9 @@
+# Core scanner modules (imported by python/main.py via the modules below)
+requests
+beautifulsoup4
+tld
+python-whois
+
+# Used by python/extract.py (optional Selenium-based page extractor, not called by main.py)
+selenium
+webdriver-manager

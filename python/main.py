@@ -1,268 +1,90 @@
 #!/usr/bin/env python3
 """
 Madi's Scanner - v3.0
-Features:
-- Aesthetic HTML report generation
-- Enhanced CVE detection with NIST NVD API integration
-- Improved login page detection
-- Better vulnerability analysis
+
+Main entry point and orchestrator. Scanning tasks are delegated to the module
+files in this directory (general, domain_name, ip_address, run_whois,
+external_whois_helper, nmapping, robots_txt, openport, ssl_checker, headers_check,
+csp_check, dir_enum, jsscrapping, htmlscrap, banner, login_detect, login_bruteforce).
+The HTML report layout and report writer from v3.0 are kept as they are.
 """
-import requests
-import subprocess
-import os
+import argparse
 import json
 import logging
-import time
+import os
 import re
-import base64 # Not directly used in this version, but often useful
-from datetime import datetime
-from typing import List, Dict, Tuple, Optional, Any
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from urllib.parse import urlparse, urljoin
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urljoin, urlparse
+
+import requests
+
+# Always import project modules from this file's directory (python/),
+# regardless of the current working directory or root-level duplicate files.
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+else:
+    sys.path.remove(SCRIPT_DIR)
+    sys.path.insert(0, SCRIPT_DIR)
+
+PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
+_wordlist_candidate = os.path.join(PROJECT_ROOT, 'wordlists')
+WORDLIST_DIR = _wordlist_candidate if os.path.isdir(_wordlist_candidate) else os.path.join(os.getcwd(), 'wordlists')
+
+# ==========================================
+# 🔥 CALL YOUR ACTUAL MODULES (do not redefine them here)
+# ==========================================
+from general import create_dir, write_file
+from domain_name import get_domain_name
+from ip_address import get_ip_address
+from run_whois import extract_domain
+from external_whois_helper import lookup_domain as get_whois_lookup
+from nmapping import get_nmap
+from robots_txt import get_robots_txt
+from openport import check_open_ports
+from ssl_checker import check_ssl_expiry
+from headers_check import check_security_headers
+from csp_check import check_csp
+from dir_enum import dir_enum
+from jsscrapping import extract_js_secrets
+from htmlscrap import extract_html_comments
+from banner import banner_grab
+from login_detect import login_page_detected
+from login_bruteforce import run_hatch_login_test
 
 try:
     from bs4 import BeautifulSoup
 except ImportError:
     print("Warning: BeautifulSoup4 not installed. Install with: pip install beautifulsoup4")
-    BeautifulSoup = None # type: ignore
+    BeautifulSoup = None  # type: ignore
 
-# --- Placeholder for external/custom modules ---
-# Replace these with your actual module imports or implementations
-
-# from whois import scrape_whois as get_whois # Assuming python-whois or similar
-try:
-    from whois import whois as get_whois_lib # Using the standard python-whois library
-    def get_whois(domain: str) -> str:
-        try:
-            w = get_whois_lib(domain)
-            return str(w)
-        except Exception as e:
-            # logger.error(f"WHOIS lookup for {domain} failed: {e}") # Use logger if defined
-            print(f"WHOIS lookup for {domain} failed: {e}")
-            return f"Error during WHOIS lookup: {e}"
-except ImportError:
-    print("Warning: 'python-whois' not installed. WHOIS functionality will be limited. Install with: pip install python-whois")
-    def get_whois(domain: str) -> str:
-        return "WHOIS module not available."
-
-def create_dir(directory: str):
-    if not os.path.exists(directory):
-        try:
-            os.makedirs(directory)
-            logger.info(f"Directory created: {directory}")
-        except OSError as e:
-            logger.error(f"Error creating directory {directory}: {e}")
-            # raise # Optionally re-raise
-
-def write_file(filepath: str, data: str):
-    try:
-        with open(filepath, 'w', encoding='utf-8') as f:
-            f.write(data)
-    except Exception as e:
-        logger.error(f"Failed to write to file {filepath}: {e}")
-
-def get_domain_name(url: str) -> str:
-    try:
-        return urlparse(url).netloc
-    except Exception:
-        return "Invalid URL"
-
-def get_ip_address(domain: str) -> str:
-    import socket
-    try:
-        return socket.gethostbyname(domain)
-    except socket.gaierror:
-        return "Error resolving domain"
-
-def get_nmap(options: str, ip: str) -> str:
-    # This is a placeholder. Your actual nmapping.py would handle this.
-    logger.info(f"Placeholder: nmap {options} {ip}")
-    try:
-        # Example: subprocess.run(['nmap', options, ip], capture_output=True, text=True, check=True).stdout
-        return f"Nmap scan results for {ip} with options {options} (Placeholder)"
-    except FileNotFoundError:
-        return "Nmap command not found. Please install nmap."
-    except Exception as e:
-        return f"Nmap scan error: {e}"
-
-def get_robots_txt(url: str) -> str:
-    robots_url = urljoin(url, "/robots.txt")
-    try:
-        response = requests.get(robots_url, timeout=5, headers={'User-Agent': "Madi's Scanner/3.0"})
-        if response.status_code == 200:
-            return response.text
-        return f"robots.txt not found or inaccessible (Status: {response.status_code})"
-    except requests.RequestException as e:
-        return f"Error fetching robots.txt: {e}"
-
-def check_open_ports(ip: str, ports: List[int]) -> List[int]:
-    import socket
-    open_ports_found = []
-    for port in ports:
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                sock.settimeout(0.5) # Quick timeout
-                result = sock.connect_ex((ip, port))
-                if result == 0:
-                    open_ports_found.append(port)
-        except socket.error:
-            pass # Port likely closed or host unreachable for this port
-    return open_ports_found
-
-def check_ssl_expiry(domain: str) -> str:
-    import ssl
-    import socket
-    from datetime import datetime
-    try:
-        context = ssl.create_default_context()
-        with socket.create_connection((domain, 443), timeout=5) as sock:
-            with context.wrap_socket(sock, server_hostname=domain) as ssock:
-                cert = ssock.getpeercert()
-                expiry_date_str = cert.get('notAfter')
-                if expiry_date_str:
-                    # SSL date format: 'MMM d HH:MM:SS YYYY GMT'
-                    expiry_date = datetime.strptime(expiry_date_str, '%b %d %H:%M:%S %Y %Z')
-                    days_left = (expiry_date - datetime.now()).days
-                    return f"SSL Certificate for {domain} expires on {expiry_date.strftime('%Y-%m-%d')} ({days_left} days left). Issuer: {dict(x[0] for x in cert.get('issuer', [])).get('organizationName', 'N/A')}"
-                return "Could not retrieve SSL expiry date."
-    except (ssl.SSLError, socket.error, ConnectionRefusedError, TimeoutError) as e:
-        return f"SSL check for {domain} failed: {e}"
-    except Exception as e:
-        return f"Unexpected error during SSL check for {domain}: {e}"
-
-
-def check_security_headers(url: str) -> str:
-    try:
-        response = requests.get(url, timeout=DEFAULT_TIMEOUT, verify=False, allow_redirects=True, headers={'User-Agent': "Madi's Scanner/3.0"})
-        headers = response.headers
-        security_headers_found = []
-        common_sec_headers = [
-            'Strict-Transport-Security', 'Content-Security-Policy', 'X-Content-Type-Options',
-            'X-Frame-Options', 'Referrer-Policy', 'Permissions-Policy', 'X-XSS-Protection'
-        ]
-        for header in common_sec_headers:
-            if header in headers:
-                security_headers_found.append(f"{header}: {headers[header]}")
-            else:
-                security_headers_found.append(f"{header}: Not Set")
-        return "\n".join(security_headers_found) if security_headers_found else "No specific security headers checked or found."
-    except requests.RequestException as e:
-        return f"Error fetching headers: {e}"
-
-def check_csp(url: str) -> str:
-    # Simplified version, actual csp_check.py might parse it
-    try:
-        response = requests.get(url, timeout=DEFAULT_TIMEOUT, verify=False, headers={'User-Agent': "Madi's Scanner/3.0"})
-        csp_header = response.headers.get('Content-Security-Policy')
-        return f"Content-Security-Policy: {csp_header}" if csp_header else "Content-Security-Policy: Not Set"
-    except requests.RequestException as e:
-        return f"Error fetching CSP: {e}"
-
-def dir_enum(base_url: str, wordlist_path: Optional[str] = None) -> List[str]:
-    # Placeholder for directory enumeration
-    logger.info(f"Placeholder: Directory enumeration for {base_url}")
-    # In a real scenario, you'd read a wordlist and make requests
-    # Example: common_paths = ["/admin", "/login", "/test", "/config"]
-    # found_dirs = []
-    # for path in common_paths:
-    #     try:
-    #         r = requests.get(urljoin(base_url, path), timeout=2, allow_redirects=False)
-    #         if r.status_code in [200, 301, 302, 401, 403]:
-    #             found_dirs.append(urljoin(base_url, path))
-    #     except requests.RequestException:
-    #         pass
-    # return found_dirs
-    return ["/admin (placeholder)", "/uploads (placeholder)"] if "example.com" not in base_url else []
-
-
-def extract_js_secrets(url: str, html_content: Optional[str] = None) -> List[str]:
-    logger.info(f"Placeholder: JS secrets extraction for {url}")
-    secrets = []
-    if not html_content:
-        try:
-            response = requests.get(url, timeout=DEFAULT_TIMEOUT, headers={'User-Agent': "Madi's Scanner/3.0"})
-            html_content = response.text
-        except requests.RequestException as e:
-            return [f"Error fetching page for JS analysis: {e}"]
-
-    if BeautifulSoup and html_content:
-        soup = BeautifulSoup(html_content, 'html.parser')
-        # Basic regex for API keys (example, very naive)
-        api_key_pattern = re.compile(r'["\']([a-zA-Z0-9_]{20,})["\']') # Example: look for long alphanumeric strings
-        
-        # Look in inline scripts
-        for script_tag in soup.find_all("script"):
-            if script_tag.string:
-                matches = api_key_pattern.findall(script_tag.string)
-                for match in matches:
-                    if len(match) > 15 and any(c.isdigit() for c in match) and any(c.isalpha() for c in match): # Basic heuristic
-                        secrets.append(f"Potential API Key (inline): ...{match[-10:]}")
-        
-        # Look for external JS files (very simplified)
-        # for script_tag in soup.find_all("script", src=True):
-        #     js_url = urljoin(url, script_tag['src'])
-        #     try:
-        #         js_response = requests.get(js_url, timeout=5)
-        #         matches = api_key_pattern.findall(js_response.text)
-        #         for match in matches:
-        #             secrets.append(f"Potential API Key (in {script_tag['src']}): ...{match[-10:]}")
-        #     except requests.RequestException:
-        #         pass # Ignore errors fetching external JS for this placeholder
-    return secrets if secrets else ["No obvious JS secrets found (placeholder)."]
-
-
-def extract_html_comments(url: str, html_content: Optional[str] = None) -> List[str]:
-    logger.info(f"Placeholder: HTML comments extraction for {url}")
-    comments_found = []
-    if not html_content:
-        try:
-            response = requests.get(url, timeout=DEFAULT_TIMEOUT, headers={'User-Agent': "Madi's Scanner/3.0"})
-            html_content = response.text
-        except requests.RequestException as e:
-            return [f"Error fetching page for HTML comment analysis: {e}"]
-
-    if BeautifulSoup and html_content:
-        from bs4 import Comment
-        soup = BeautifulSoup(html_content, 'html.parser')
-        comments = soup.find_all(string=lambda text: isinstance(text, Comment))
-        for comment in comments:
-            if len(comment.strip()) > 10 and "react-text" not in comment.lower(): # Filter out common framework comments
-                 comments_found.append(f"Comment: {comment.strip()[:100]}...") # Truncate long comments
-    return comments_found if comments_found else ["No significant HTML comments found (placeholder)."]
-
-
-def run_hatch_login_test(target_url: str, form_data: Optional[Dict], username_file: str, password_file: str) -> str:
-    # Placeholder for login_bruteforce.py
-    logger.info(f"Placeholder: Login brute force for {target_url} using {username_file} and {password_file}")
-    # This would involve making POST requests with username/password combinations
-    # and checking responses for success/failure indicators.
-    if not os.path.exists(username_file) or not os.path.exists(password_file):
-        return "Brute-force skipped: Wordlist files not found."
-    return "Login brute-force test simulation complete (Placeholder). No credentials found."
-
-# --- End of Placeholder Modules ---
-
-
-# Configure logging
+# ==========================================
+# 📝 LOGGING CONFIGURATION
+# ==========================================
 logging.basicConfig(
-    level=logging.INFO, # Change to logging.DEBUG for more verbose output
+    level=logging.INFO,
     format='%(asctime)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s',
     handlers=[
-        logging.FileHandler('madis_scanner.log', mode='w'), # Overwrite log each run
+        logging.FileHandler('madis_scanner.log', mode='w', delay=True),
         logging.StreamHandler()
     ]
 )
 logger = logging.getLogger(__name__)
 
-# Configuration
+# ==========================================
+# ⚙️ CONFIGURATION
+# ==========================================
 ROOT_DIR = 'companies_scans'
 DEFAULT_TIMEOUT = 10
-MAX_WORKERS = 5 # Adjust based on your system and network
+MAX_WORKERS = 5
 DEFAULT_PORTS = [21, 22, 23, 25, 53, 80, 110, 139, 143, 443, 445, 993, 995, 3306, 3389, 5432, 8080, 8443]
 CVE_API_BASE = "https://services.nvd.nist.gov/rest/json/cves/2.0"
-NVD_API_KEY = os.environ.get("NVD_API_KEY") # Optional: Set NVD_API_KEY environment variable for higher rate limits
-NVD_REQUEST_DELAY = 0.6 if NVD_API_KEY else 6.1 # Seconds between NVD API calls (6s for no key, 0.6s with key)
-
+NVD_API_KEY = os.environ.get("NVD_API_KEY")
+NVD_REQUEST_DELAY = 0.6 if NVD_API_KEY else 6.1
 
 class CVEDetector:
     """Enhanced CVE detection with NIST NVD API integration."""
@@ -363,7 +185,6 @@ class CVEDetector:
         except Exception as e:
             logger.error(f"Unexpected error during NVD API search for '{search_term}': {e}", exc_info=True)
         return []
-
 
 class EnhancedLoginDetector:
     @staticmethod
@@ -475,110 +296,108 @@ class EnhancedLoginDetector:
             logger.error(f"Login detection error on {current_url}: {e}", exc_info=True)
             return {'detected': False, 'forms': [], 'indicators': [], 'login_links': [], 'error': str(e)}
 
-
 def load_vulnerability_signatures() -> List[Tuple[str, str, str]]:
-    signatures = []
-    try:
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        vuln_path = os.path.join(script_dir, "vuln_banners.txt")
+    """Load (product, version_pattern, note) signatures from vuln_banners.txt.
 
+    Supports the formats used in vuln_banners.txt:
+      product version, product/version, product_version, Jetty <x.y
+      product version - CVE-...
+      product version | CVE-... | description
+      product|version|note
+    """
+    signatures: List[Tuple[str, str, str]] = []
+    try:
+        vuln_path = os.path.join(SCRIPT_DIR, 'vuln_banners.txt')
         if not os.path.exists(vuln_path):
-            logger.warning(f"Vulnerability signatures file not found: {vuln_path}. Creating a default one.")
-            basic_signatures = [
-                "apache|2.2|CVE-2017-15715 (Path Traversal)", "apache|2.4.49|CVE-2021-41773 (Path Traversal/RCE)",
-                "nginx|1.14|CVE-2019-20372 (Integer Overflow)", "nginx|1.20.0|CVE-2021-23017 (DNS Resolver Off-by-one Heap Write)",
-                "openssh|7.4|CVE-2018-15473 (Username Enumeration)", "openssh|below 8.5|Terrapin Prefix Truncation (CVE-2023-48795)",
-                "mysql|5.7|CVE-2019-2740 (Multiple Issues)", "vsftpd|2.3.4|CVE-2011-2523 (Backdoor Command Execution)",
-                "proftpd|1.3.5|CVE-2015-3306 (Unauth RCE via SITE CPFR/CPTO)", "iis|7.5|MS15-034/CVE-2015-1635 (HTTP.sys RCE)",
-                "php|5.3|CVE-2013-4248 (PHP CGI RCE)", "php|7.0|Multiple EOL vulnerabilities",
-                "wordpress|below 5.7.2|Multiple vulnerabilities", "drupal|below 8.9.13|Multiple vulnerabilities (Drupalgeddon variants)",
-                "tomcat|7.0|CVE-2017-12617 (JSP Upload Bypass / RCE)", "tomcat|9.0.0.M1 to 9.0.0.M21|CVE-2017-5664 (Security Constraint Bypass)"
-            ]
-            with open(vuln_path, 'w', encoding='utf-8') as f:
-                f.write("# Madi's Scanner - Vulnerability Signatures Database\n")
-                f.write("# Format: product_keyword|version_keyword_or_pattern|cve_info_or_description\n")
-                f.write("# Use lowercase for product and version keywords. 'below X.Y.Z' or 'X.Y' for partial match.\n")
-                for sig in basic_signatures: f.write(sig + "\n")
-            logger.info(f"Created basic vulnerability signatures file: {vuln_path}")
+            logger.warning(f"Vulnerability signatures file not found: {vuln_path}")
+            return signatures
 
         with open(vuln_path, 'r', encoding='utf-8') as f:
-            for line_num, line in enumerate(f, 1):
-                line = line.strip()
-                if not line or line.startswith('#'): continue
+            for line_num, raw_line in enumerate(f, 1):
+                line = raw_line.strip()
+                if not line or line.startswith('#'):
+                    continue
                 try:
-                    parts = [p.strip() for p in line.split('|')]
-                    if len(parts) >= 2:
-                        product = parts[0].lower()
-                        version_pattern = parts[1].lower()
-                        cve_note = parts[2] if len(parts) > 2 else 'Known vulnerability'
-                        signatures.append((product, version_pattern, cve_note))
+                    if '|' in line:
+                        parts = [p.strip() for p in line.split('|')]
+                        if parts and parts[0] and re.search(r'\d', parts[0]):
+                            head = parts[0]
+                            note = ' | '.join(p for p in parts[1:] if p) or 'Known vulnerability'
+                        elif len(parts) >= 3:
+                            head = f"{parts[0]} {parts[1]}".strip()
+                            note = parts[2] or 'Known vulnerability'
+                        else:
+                            head = parts[0]
+                            note = parts[1] if len(parts) > 1 else 'Known vulnerability'
+                    elif ' - ' in line:
+                        head, note = (p.strip() for p in line.split(' - ', 1))
                     else:
-                        logger.warning(f"Skipping malformed signature line {line_num}: {line}")
+                        head, note = line, 'Known vulnerability'
+
+                    # Turn OpenSSH_5.3 / nginx/1.10.1 into words, keeping '5.1 / 5.5' intact.
+                    head_norm = re.sub(r'(?<=[A-Za-z])/(?=\d)', ' ', head).replace('_', ' ')
+                    tokens = head_norm.split()
+                    if not tokens:
+                        continue
+
+                    first_two = ' '.join(tokens[:2]).lower()
+                    if first_two == 'apache httpd' and len(tokens) > 2:
+                        product, rest_tokens = 'apache', tokens[2:]
+                    elif first_two == 'microsoft iis' and len(tokens) > 2:
+                        product, rest_tokens = 'microsoft-iis', tokens[2:]
+                    else:
+                        product, rest_tokens = tokens[0].lower(), tokens[1:]
+
+                    version_text = ' '.join(rest_tokens) if rest_tokens else 'any'
+                    for v_part in version_text.split('/'):
+                        v = v_part.strip()
+                        if not v:
+                            continue
+                        if v.startswith('<'):
+                            vpattern = 'below ' + v[1:].strip()
+                        else:
+                            vpattern = re.sub(r'(?:\.x)+$', '', v, flags=re.I) or 'any'
+                        signatures.append((product, vpattern.lower(), note or 'Known vulnerability'))
                 except Exception as e:
-                    logger.warning(f"Failed to parse signature line {line_num}: {line} - {e}")
+                    logger.warning(f"Skipping malformed signature line {line_num}: {line} - {e}")
+
         logger.info(f"Loaded {len(signatures)} vulnerability signatures from {vuln_path}")
     except Exception as e:
         logger.error(f"Failed to load vulnerability signatures: {e}", exc_info=True)
     return signatures
 
-
 def banner_grab_improved(ip: str, port: int) -> Dict[str, Any]:
-    banner = "N/A"
-    status = 'error'
-    service_info = {}
-    ncat_path = "ncat" # Or specify full path if not in PATH
-
+    """Wrap banner.py's banner_grab() and attach service metadata for the HTML report."""
     try:
-        # Common non-HTTP/S ports, simple connect
-        if port not in [80, 443, 8080, 8443]:
-            process = subprocess.run(
-                [ncat_path, '-w', '3', ip, str(port)],
-                capture_output=True, text=True, timeout=5, errors='ignore'
-            )
-            banner = process.stdout.strip()
-            if not banner and process.stderr:
-                banner = f"Connection info: {process.stderr.strip()}"
-                if "refused" in banner.lower() or "no route" in banner.lower(): status = 'connection_error'
+        banner_text = banner_grab(ip, port)
+        if banner_text is None:
+            banner_text = "No banner returned"
+        banner_text = str(banner_text)
 
-        # HTTP/S ports, try a GET request
-        else:
-            http_payload = f"GET / HTTP/1.1\r\nHost: {ip}\r\nUser-Agent: MadiScannerBannerGrab/3.0\r\nConnection: close\r\n\r\n"
-            ncat_cmd = [ncat_path, '-w', '3']
-            if port in [443, 8443]: ncat_cmd.append('--ssl')
-            ncat_cmd.extend([ip, str(port)])
-            
-            process = subprocess.run(
-                ncat_cmd, input=http_payload,
-                capture_output=True, text=True, timeout=5, errors='ignore'
-            )
-            banner = process.stdout.strip()
-            if not banner and process.stderr: # Check stderr if stdout is empty
-                banner = f"Connection info: {process.stderr.strip()}"
-                if "refused" in banner.lower() or "no route" in banner.lower(): status = 'connection_error'
-
-
-        if banner and banner != "N/A" and "Connection info:" not in banner :
-            status = 'success'
-        elif not banner or banner == "N/A":
-            banner = "No banner returned"
+        if "Error" in banner_text:
+            status = 'error'
+        elif "No banner returned" in banner_text:
             status = 'no_banner'
-        
-        service_info = detect_service_from_banner(banner, port)
+        elif "timed out" in banner_text.lower() or "timeout" in banner_text.lower():
+            status = 'timeout'
+        else:
+            status = 'success'
 
-    except subprocess.TimeoutExpired:
-        banner = "Banner grab timed out"
-        status = 'timeout'
-    except FileNotFoundError:
-        banner = f"{ncat_path} utility not found. Please install nmap/ncat."
-        status = 'error_ncat_missing'
-        logger.error(f"{ncat_path} not found. Banner grabbing will be impacted.")
+        service_info = detect_service_from_banner(banner_text, port)
+        return {
+            'port': port,
+            'banner': banner_text,
+            'service': service_info,
+            'status': status,
+        }
     except Exception as e:
-        banner = f"Banner grab error: {type(e).__name__} - {str(e)[:100]}"
-        status = 'error'
         logger.error(f"Error grabbing banner from {ip}:{port} - {e}")
-
-    return {'port': port, 'banner': banner, 'service': service_info, 'status': status}
-
+        return {
+            'port': port,
+            'banner': f"Error grabbing banner: {e}",
+            'service': {},
+            'status': 'error',
+        }
 
 def detect_service_from_banner(banner: str, port: int) -> Dict[str, str]:
     service_info = {'name': 'Unknown', 'version': '', 'product': ''}
@@ -643,7 +462,6 @@ def detect_service_from_banner(banner: str, port: int) -> Dict[str, str]:
         service_info['product'] = first_line[:60].strip() # Store first line as generic product
 
     return service_info
-
 
 def analyze_vulnerabilities_enhanced(banner_data: List[Dict], vuln_signatures: List[Tuple[str, str, str]]) -> List[Dict]:
     vulnerabilities = []
@@ -751,7 +569,6 @@ def analyze_vulnerabilities_enhanced(banner_data: List[Dict], vuln_signatures: L
     
     logger.info(f"Vulnerability analysis found {len(unique_vulnerabilities)} unique potential issues.")
     return unique_vulnerabilities
-
 
 def generate_html_report(scan_data: Dict) -> str:
     """Generate beautiful HTML report template."""
@@ -1177,7 +994,6 @@ def generate_html_report(scan_data: Dict) -> str:
     """
     return html_template
 
-
 def generate_complete_html_report(scan_data: Dict) -> str:
     """Generate the complete HTML report with all data."""
 
@@ -1312,7 +1128,7 @@ def generate_complete_html_report(scan_data: Dict) -> str:
         # Sanitize HTML for display
         def sanitize_html(text_data):
             if not isinstance(text_data, str): text_data = str(text_data)
-            return text_data.replace("&", "&").replace("<", "<").replace(">", ">")
+            return text_data.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
         if isinstance(data, list):
             if not data: return f"<p>{default_msg}</p>"
@@ -1415,15 +1231,15 @@ def generate_complete_html_report(scan_data: Dict) -> str:
         scan_summary_text=scan_summary_text
     )
 
-
-def gather_info_enhanced(name: str, url: str):
+def gather_info_enhanced(name: str, url: str) -> Dict[str, Any]:
+    """Orchestrate a scan by calling the project modules, then create the reports."""
     logger.info(f"Starting Madi's Scanner for {name}: {url}")
     start_time = time.time()
 
-    scan_data: Dict[str, Any] = { # More specific type hint
+    scan_data: Dict[str, Any] = {
         'name': name, 'url': url, 'timestamp': datetime.now().isoformat(),
         'domain': 'N/A', 'ip_address': 'N/A', 'open_ports': [], 'banner_data': [],
-        'vulnerabilities': [], 
+        'vulnerabilities': [],
         'login_analysis': {'detected': False, 'forms': [], 'indicators': [], 'login_links': [], 'error': None},
         'errors': [], 'scan_duration': 0, 'nmap_result': 'N/A', 'whois_info': 'N/A',
         'robots_content': 'N/A', 'security_headers': 'N/A', 'ssl_info': 'N/A',
@@ -1432,96 +1248,94 @@ def gather_info_enhanced(name: str, url: str):
     }
 
     try:
-        parsed_url = urlparse(url)
-        if not parsed_url.scheme:
-            url = "https://" + url # Default to https
-            scan_data['url'] = url
+        url = url.strip()
+        if not urlparse(url).scheme:
+            url = "https://" + url
             logger.info(f"Scheme not provided, defaulting to https: {url}")
-        
-        scan_data['domain'] = get_domain_name(url)
-        if scan_data['domain'] == "Invalid URL":
-            logger.error(f"Invalid URL: {url}. Cannot extract domain.")
-            scan_data['errors'].append(f"Invalid URL: {url}")
-        else:
-            scan_data['ip_address'] = get_ip_address(scan_data['domain'])
-            if scan_data['ip_address'] == "Error resolving domain":
-                 logger.warning(f"Could not resolve IP for domain: {scan_data['domain']}")
+        scan_data['url'] = url
 
-        logger.info(f"Target: {url}, Domain: {scan_data['domain']}, IP: {scan_data['ip_address']}")
+        # Domain (domain_name.py) and IP (ip_address.py) resolution via modules
+        scan_data['domain'] = get_domain_name(scan_data['url'])
+        domain_valid = (
+            isinstance(scan_data['domain'], str)
+            and bool(scan_data['domain'].strip())
+            and scan_data['domain'] not in ('Invalid URL', 'N/A')
+            and not scan_data['domain'].startswith('Error')
+        )
+        if not domain_valid:
+            logger.error(f"Invalid URL or domain extraction failed: {url} ({scan_data['domain']})")
+            scan_data['errors'].append(f"Invalid domain for {url}: {scan_data['domain']}")
 
+        ip_valid = False
+        if domain_valid:
+            scan_data['ip_address'] = get_ip_address(scan_data['url'])
+            ip_valid = (
+                isinstance(scan_data['ip_address'], str)
+                and scan_data['ip_address'] not in ('IP Address not found', 'Error resolving domain', 'N/A')
+                and not scan_data['ip_address'].startswith('Error')
+            )
+            if not ip_valid:
+                logger.warning(f"Could not resolve IP for domain: {scan_data['domain']}")
+
+        logger.info(f"Target: {scan_data['url']}, Domain: {scan_data['domain']}, IP: {scan_data['ip_address']}")
+
+        # Fetch page for login analysis (login_detect.py + EnhancedLoginDetector for form details)
         page_content = None
         http_session = requests.Session()
-        http_session.headers.update({'User-Agent': "Madi's Scanner/3.0 (compatible; MSIE 9.0; Windows NT 6.1; Trident/5.0)"}) # Common UA
-        
+        http_session.headers.update({'User-Agent': "Madi's Scanner/3.0 (compatible; MSIE 9.0; Windows NT 6.1; Trident/5.0)"})
         try:
-            # Try HTTPS first
-            if not url.startswith("https://") and not url.startswith("http://"):
-                test_url_https = "https://" + url.lstrip("http://")
-            elif url.startswith("http://"):
-                 test_url_https = url.replace("http://", "https://", 1)
-            else:
-                test_url_https = url
-
+            test_url_https = url.replace('http://', 'https://', 1) if url.startswith('http://') else url
             try:
                 response = http_session.get(test_url_https, timeout=DEFAULT_TIMEOUT, verify=True, allow_redirects=True)
-                scan_data['url'] = response.url # Update to final URL after redirects
+                scan_data['url'] = response.url
                 logger.info(f"Successfully connected to {scan_data['url']} (HTTPS)")
             except (requests.exceptions.SSLError, requests.exceptions.ConnectionError) as ssl_err:
-                logger.warning(f"HTTPS connection to {test_url_https} failed ({ssl_err}). Trying HTTP or HTTPS with verify=False.")
-                if url.startswith("https://"): # If original was https, try verify=False
-                    response = http_session.get(url, timeout=DEFAULT_TIMEOUT, verify=False, allow_redirects=True)
-                    scan_data['url'] = response.url
-                    logger.info(f"Successfully connected to {scan_data['url']} (HTTPS, verify=False)")
-                else: # Original was likely http or no scheme
-                    test_url_http = "http://" + scan_data['domain'] # Construct http URL
-                    response = http_session.get(test_url_http, timeout=DEFAULT_TIMEOUT, allow_redirects=True)
-                    scan_data['url'] = response.url
-                    logger.info(f"Successfully connected to {scan_data['url']} (HTTP)")
-            
+                logger.warning(f"HTTPS connection to {test_url_https} failed ({ssl_err}). Trying fallback connection.")
+                response = http_session.get(url, timeout=DEFAULT_TIMEOUT, verify=False, allow_redirects=True)
+                scan_data['url'] = response.url
+                logger.info(f"Connected to {scan_data['url']} (fallback connection)")
+
             response.raise_for_status()
             page_content = response.text
-            # Run login detection early if page content is available
+            if login_page_detected(page_content):
+                logger.info("Quick login detection (login_detect.py): login keywords found in page")
             scan_data['login_analysis'] = EnhancedLoginDetector.detect_login_forms(page_content, scan_data['url'])
-
         except requests.exceptions.RequestException as e:
             logger.error(f"Failed to fetch main page {scan_data['url']}: {e}")
             scan_data['errors'].append(f"Main page fetch failed for {scan_data['url']}: {e}")
             scan_data['login_analysis']['error'] = str(e)
 
         vuln_signatures = load_vulnerability_signatures()
-        
-        # Prepare tasks for ThreadPoolExecutor
-        tasks_to_submit = {}
-        # Domain-dependent tasks
-        if scan_data['domain'] != "Invalid URL":
-            tasks_to_submit[get_whois] = (scan_data['domain'],)
-            tasks_to_submit[check_ssl_expiry] = (scan_data['domain'],) # SSL check uses domain
 
-        # URL-dependent tasks (use final scan_data['url'])
-        tasks_to_submit[get_robots_txt] = (scan_data['url'],)
-        tasks_to_submit[check_security_headers] = (scan_data['url'],)
-        tasks_to_submit[check_csp] = (scan_data['url'],)
-        tasks_to_submit[dir_enum] = (scan_data['url'],) # dir_enum might take wordlist path too
-
-        # Tasks that can use pre-fetched page_content
-        if page_content:
-            tasks_to_submit[extract_js_secrets] = (scan_data['url'], page_content)
-            tasks_to_submit[extract_html_comments] = (scan_data['url'], page_content)
-        else: # Fallback if page_content fetch failed
-            tasks_to_submit[extract_js_secrets] = (scan_data['url'], None)
-            tasks_to_submit[extract_html_comments] = (scan_data['url'], None)
-
-        # IP-dependent tasks
-        # if scan_data['ip_address'] != "Error resolving domain" and scan_data['ip_address'] != 'N/A':
-        #     tasks_to_submit[get_nmap] = ('-F -Pn', scan_data['ip_address']) # Example nmap options
-
-        task_name_map = {
-            get_whois: 'whois_info', check_ssl_expiry: 'ssl_info',
-            get_robots_txt: 'robots_content', check_security_headers: 'security_headers',
-            check_csp: 'csp_info', dir_enum: 'directories',
-            extract_js_secrets: 'js_secrets', extract_html_comments: 'html_comments',
-            # get_nmap: 'nmap_result'
+        # Module tasks executed in parallel (all signatures match the module files)
+        tasks_to_submit = {
+            get_robots_txt: (scan_data['url'],),
+            check_security_headers: (scan_data['url'],),
+            check_csp: (scan_data['url'],),
+            dir_enum: (scan_data['url'],),
+            extract_js_secrets: (scan_data['url'],),
+            extract_html_comments: (scan_data['url'],),
         }
+        task_name_map = {
+            get_robots_txt: 'robots_content',
+            check_security_headers: 'security_headers',
+            check_csp: 'csp_info',
+            dir_enum: 'directories',
+            extract_js_secrets: 'js_secrets',
+            extract_html_comments: 'html_comments',
+        }
+
+        if domain_valid:
+            whois_domain = extract_domain(scan_data['url'])       # run_whois.py
+            ssl_domain = urlparse(scan_data['url']).hostname or scan_data['domain']
+            tasks_to_submit[get_whois_lookup] = (whois_domain,)   # external_whois_helper.py
+            tasks_to_submit[check_ssl_expiry] = (ssl_domain,)     # ssl_checker.py
+            task_name_map[get_whois_lookup] = 'whois_info'
+            task_name_map[check_ssl_expiry] = 'ssl_info'
+
+        if ip_valid:
+            tasks_to_submit[get_nmap] = ('-F', scan_data['ip_address'])  # nmapping.py
+            task_name_map[get_nmap] = 'nmap_result'
 
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
             future_to_name = {
@@ -1531,23 +1345,49 @@ def gather_info_enhanced(name: str, url: str):
             for future in as_completed(future_to_name):
                 task_name_result = future_to_name[future]
                 try:
-                    result = future.result(timeout=90) # Generous timeout
+                    result = future.result()
+                    # Format dicts returned by ssl_checker.py and csp_check.py for text/HTML display
+                    if task_name_result == 'ssl_info' and isinstance(result, dict):
+                        if result.get('valid'):
+                            result = (f"SSL Valid: {result.get('status', 'N/A')}\n"
+                                      f"Expires: {result.get('expires_on', 'N/A')} "
+                                      f"({result.get('days_remaining', 'N/A')} days remaining)")
+                        else:
+                            result = f"SSL Error: {result.get('error', 'Unknown error')}\nStatus: {result.get('status', 'N/A')}"
+                    elif task_name_result == 'csp_info' and isinstance(result, dict):
+                        csp_lines = [
+                            f"CSP Present: {result.get('csp_present', False)}",
+                            f"Status: {result.get('status', 'N/A')}",
+                        ]
+                        if result.get('policy'):
+                            csp_lines.append(f"Policy: {result['policy']}")
+                        if result.get('issues'):
+                            csp_lines.append('Issues:\n' + '\n'.join(str(i) for i in result['issues']))
+                        result = '\n'.join(csp_lines)
+                    elif task_name_result == 'js_secrets':
+                        result = list(result) if isinstance(result, (list, tuple)) else ([result] if result else [])
+                    elif task_name_result == 'directories':
+                        result = list(result) if isinstance(result, (list, tuple)) else ([result] if result else [])
+                    elif task_name_result == 'html_comments':
+                        result = list(result) if isinstance(result, (list, tuple)) else ([result] if result else [])
+
                     scan_data[task_name_result] = result
                     logger.info(f"Completed task: {task_name_result}")
-                except TimeoutError:
-                    logger.warning(f"Task {task_name_result} timed out.")
-                    scan_data['errors'].append(f"Task {task_name_result} timed out.")
-                    scan_data[task_name_result] = "Task timed out."
                 except Exception as e:
                     logger.error(f"Task {task_name_result} failed: {e}", exc_info=False)
                     scan_data['errors'].append(f"Task {task_name_result} failed: {type(e).__name__} - {str(e)[:100]}")
                     scan_data[task_name_result] = f"Error: {type(e).__name__}"
-        
-        # Port scanning, banner grabbing, vulnerability analysis (if IP valid)
-        if scan_data['ip_address'] != "Error resolving domain" and scan_data['ip_address'] != 'N/A':
-            scan_data['open_ports'] = check_open_ports(scan_data['ip_address'], DEFAULT_PORTS)
-            logger.info(f"Open ports on {scan_data['ip_address']}: {scan_data['open_ports']}")
 
+        # Port scanning (openport.py), banner grabbing (banner.py), vulnerability analysis
+        if ip_valid:
+            try:
+                scan_data['open_ports'] = check_open_ports(scan_data['ip_address'], DEFAULT_PORTS)
+            except Exception as e_ports:
+                logger.error(f"Open port check failed: {e_ports}")
+                scan_data['errors'].append(f"Open port check failed: {e_ports}")
+                scan_data['open_ports'] = []
+
+            logger.info(f"Open ports on {scan_data['ip_address']}: {scan_data['open_ports']}")
             if scan_data['open_ports']:
                 with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor_banners:
                     banner_futures = {
@@ -1557,52 +1397,51 @@ def gather_info_enhanced(name: str, url: str):
                     for future in as_completed(banner_futures):
                         port_res = banner_futures[future]
                         try:
-                            scan_data['banner_data'].append(future.result(timeout=15))
-                        except TimeoutError:
-                            logger.warning(f"Banner grab for port {port_res} timed out.")
-                            scan_data['banner_data'].append({'port': port_res, 'banner': 'Timeout', 'service': {}, 'status': 'timeout'})
+                            scan_data['banner_data'].append(future.result())
                         except Exception as e_banner:
                             logger.error(f"Banner grab for port {port_res} failed: {e_banner}")
-                            scan_data['banner_data'].append({'port': port_res, 'banner': f'Error: {e_banner}', 'service': {}, 'status': 'error'})
-            
-            scan_data['vulnerabilities'] = analyze_vulnerabilities_enhanced(
-                scan_data['banner_data'], vuln_signatures
-            )
+                            scan_data['banner_data'].append({
+                                'port': port_res, 'banner': f'Error: {e_banner}', 'service': {}, 'status': 'error'
+                            })
+                scan_data['banner_data'].sort(key=lambda b: b.get('port', 0))
+
+            try:
+                scan_data['vulnerabilities'] = analyze_vulnerabilities_enhanced(scan_data['banner_data'], vuln_signatures)
+            except Exception as e_vuln:
+                logger.error(f"Vulnerability analysis failed: {e_vuln}")
+                scan_data['errors'].append(f"Vulnerability analysis failed: {e_vuln}")
         else:
             logger.warning("Skipping IP-dependent scans (ports, banners, vulns) due to IP resolution failure.")
 
-        # Login brute force
+        # Login brute force (login_bruteforce.py)
         if scan_data['login_analysis'].get('detected') and scan_data['login_analysis'].get('forms'):
-            login_target_url_for_brute = scan_data['url'] # Default to current page
-            if scan_data['login_analysis']['forms'][0].get('action'):
-                action_url = scan_data['login_analysis']['forms'][0]['action']
-                # Ensure action_url is absolute
-                login_target_url_for_brute = urljoin(scan_data['url'], action_url)
+            login_target_url = scan_data['login_analysis']['forms'][0].get('action')
+            login_target_url = urljoin(scan_data['url'], login_target_url) if login_target_url else scan_data['url']
 
-            user_wl = "wordlists/usernames.txt"
-            pass_wl = "wordlists/passwords.txt"
-            # Wordlist existence check is now in main, assume they exist or are dummy here
-            try:
-                logger.info(f"Login form detected. Attempting brute-force on {login_target_url_for_brute}")
-                scan_data['brute_force_result'] = run_hatch_login_test(
-                    login_target_url_for_brute, None, user_wl, pass_wl
-                )
-            except Exception as e_brute:
-                logger.error(f"Login brute-force test failed: {e_brute}")
-                scan_data['brute_force_result'] = f"Brute-force test error: {e_brute}"
-                scan_data['errors'].append(f"Brute-force test error: {e_brute}")
+            user_wl = os.path.join(WORDLIST_DIR, 'usernames.txt')
+            pass_wl = os.path.join(WORDLIST_DIR, 'passwords.txt')
+            if os.path.exists(user_wl) and os.path.exists(pass_wl):
+                logger.info(f"Login form detected. Calling login_bruteforce module on {login_target_url}")
+                try:
+                    scan_data['brute_force_result'] = run_hatch_login_test(login_target_url, None, user_wl, pass_wl)
+                except Exception as e_brute:
+                    logger.error(f"Login brute-force test failed: {e_brute}")
+                    scan_data['brute_force_result'] = f"Brute-force test error: {e_brute}"
+                    scan_data['errors'].append(f"Brute-force test error: {e_brute}")
+            else:
+                scan_data['brute_force_result'] = "Skipping brute-force: wordlist files not found."
         else:
             scan_data['brute_force_result'] = "Login page not detected or no forms. Skipping brute-force."
 
     except Exception as e_critical:
         logger.critical(f"CRITICAL ERROR during scan for {name} ({url}): {e_critical}", exc_info=True)
         scan_data['errors'].append(f"FATAL SCAN ERROR: {e_critical}")
-    
     finally:
         scan_data['scan_duration'] = round(time.time() - start_time, 2)
         logger.info(f"Scan for {name} completed in {scan_data['scan_duration']}s. Generating reports...")
         create_enhanced_reports(scan_data)
 
+    return scan_data
 
 def create_enhanced_reports(scan_data: Dict):
     sane_name = re.sub(r'[^\w\-_.]', '_', scan_data['name'])
@@ -1691,7 +1530,6 @@ def create_enhanced_reports(scan_data: Dict):
         logger.error(f"Failed to create reports for {sane_name}: {e_report}", exc_info=True)
         print(f"Error creating reports for {sane_name}: {e_report}")
 
-
 def print_scan_summary(scan_data: Dict, project_dir: str, html_file_path: str):
     print(f"\n{'='*70}")
     print(f" Madi's Scanner Report Summary: {scan_data['name']} ")
@@ -1715,10 +1553,9 @@ def print_scan_summary(scan_data: Dict, project_dir: str, html_file_path: str):
         print(f"⚠️  Errors/Warnings: {len(scan_data['errors'])}. Check '{os.path.join(project_dir, 'scan_errors.txt')}' and log file.")
     print(f"{'='*70}\n")
 
-
-def gather_info(name: str, url: str): # Backwards compatibility
-    logger.info("Legacy gather_info called, redirecting to enhanced version.")
-    gather_info_enhanced(name, url)
+def gather_info(name: str, url: str):
+    """Backwards compatibility wrapper."""
+    return gather_info_enhanced(name, url)
 
 
 def run_batch_scan(targets: List[Tuple[str, str]]):
@@ -1733,32 +1570,58 @@ def run_batch_scan(targets: List[Tuple[str, str]]):
             print(f"❌ Failed to complete scan for {name} due to a critical error: {e_batch_item}")
 
         if i < total_targets:
-            delay = 10 
+            delay = 10
             logger.info(f"Waiting for {delay} seconds before next scan...")
             time.sleep(delay)
     logger.info("Batch scan finished.")
 
 
-if __name__ == "__main__":
+def main(argv: Optional[List[str]] = None) -> int:
+    """Command-line entry point.
+
+    Usage examples:
+        python python/main.py https://example.com
+        python python/main.py https://example.com --name ExampleSite
+        python python/main.py https://one.test https://two.test
+    """
+    parser = argparse.ArgumentParser(description="Madi's Scanner v3.0 (modular scan orchestrator)")
+    parser.add_argument('targets', nargs='*', help='Target URL(s), e.g. https://example.com')
+    parser.add_argument('--name', '-n', default=None, help='Report label for a single target')
+    args = parser.parse_args(argv)
+
+    target_urls = list(args.targets)
+    if not target_urls and sys.stdin.isatty():
+        typed_url = input('Enter target URL to scan: ').strip()
+        if typed_url:
+            target_urls.append(typed_url)
+    if not target_urls:
+        parser.print_help()
+        return 2
+
     print("🚀 Starting Madi's Scanner v3.0 🚀")
     print("Enhanced Reconnaissance & Vulnerability Analysis Tool")
     print("-" * 70)
-
     create_dir(ROOT_DIR)
-    
-    wordlist_dir = "wordlists"
-    if not os.path.exists(wordlist_dir): os.makedirs(wordlist_dir, exist_ok=True)
-    
-    for wl_name, default_content in [("usernames.txt", "admin\nuser\ntest"), ("passwords.txt", "password\n123456\nadmin")]:
-        wl_path = os.path.join(wordlist_dir, wl_name)
-        if not os.path.exists(wl_path):
-            with open(wl_path, "w") as f: f.write(default_content + "\n")
-            logger.info(f"Created dummy wordlist: {wl_path}")
-    print("-" * 70)
 
-    
-    target_url_w3shopping = "https://pakrail.gov.pk/"
-    gather_info_enhanced("railay", target_url_w3shopping)
+    if len(target_urls) == 1:
+        target_url = target_urls[0]
+        scan_name = args.name
+        if not scan_name:
+            normalized = target_url if urlparse(target_url).scheme else f"https://{target_url}"
+            scan_name = extract_domain(normalized) or urlparse(normalized).netloc or 'scan'
+        gather_info_enhanced(scan_name, target_url)
+    else:
+        batch_targets = []
+        for target in target_urls:
+            normalized = target if urlparse(target).scheme else f"https://{target}"
+            label = urlparse(normalized).netloc or target
+            batch_targets.append((label, target))
+        run_batch_scan(batch_targets)
 
     print("\n✅ Madi's Scanner execution finished.")
     print(f"Check the log file 'madis_scanner.log' and reports in '{ROOT_DIR}'.")
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
